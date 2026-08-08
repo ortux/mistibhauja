@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Well Fall / Rise Summary</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            deep:  '#0B4F6C',
+            teal:  '#12879E',
+            fall:  '#B91C1C',
+            fallSoft: '#FEF0EF',
+            rise:  '#15803D',
+            riseSoft: '#EEFBF3',
+            ink:   '#0F172A',
+          },
+          fontFamily: {
+            display: ['"Space Grotesk"', 'sans-serif'],
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          },
+        },
+      },
+    }
+  </script>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+
+  <style>
+    body { font-family: 'Inter', system-ui, sans-serif; }
+    .font-display { font-family: 'Space Grotesk', sans-serif; }
+    .font-mono { font-family: 'JetBrains Mono', monospace; }
+
+    /* Drag-over state (JS toggles this class directly) */
+    #drop-zone.drag-over { background-color: #EFF6FF; border-color: #0B4F6C; }
+
+    /* Status banner: JS replaces className wholesale (className = type), so
+       base look + variant colors both live here to match that behavior. */
+    #status {
+      display: none;
+      margin-top: 0.9rem;
+      font-size: 0.85rem;
+      font-weight: 500;
+      padding: 0.6rem 0.9rem;
+      border-radius: 0.6rem;
+    }
+    #status.info    { display: block; background: #EFF6FF; color: #0B4F6C; }
+    #status.success { display: block; background: #EEFBF3; color: #15803D; }
+    #status.error   { display: block; background: #FEF2F2; color: #B91C1C; }
+
+    #results { display: none; }
+
+    .sheet-panel { display: none; }
+    .sheet-panel.active { display: block; }
+
+    /* Sticky first data column on the wide table so it stays readable
+       while scrolling horizontally on small screens */
+    .sticky-col { position: sticky; left: 0; z-index: 1; }
+
+    ::-webkit-scrollbar { height: 8px; width: 8px; }
+    ::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 4px; }
+  </style>
+</head>
+<body class="bg-slate-50 text-ink min-h-screen">
+
+<!-- Header -->
+<header class="sticky top-0 z-20 bg-gradient-to-r from-deep to-teal text-white shadow-md">
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex items-center gap-3">
+    <span class="text-2xl sm:text-3xl leading-none">🌊</span>
+    <div class="min-w-0">
+      <h1 class="font-display font-bold text-lg sm:text-xl tracking-tight truncate">Well Fall / Rise Summary</h1>
+      <span class="text-xs sm:text-sm text-white/75">District-wise groundwater level analysis</span>
+    </div>
+  </div>
+  <!-- Signature: gauge strip, fall (red) to rise (green), like a well-level scale -->
+  <svg viewBox="0 0 100 6" preserveAspectRatio="none" class="w-full h-2 block">
+    <defs>
+      <linearGradient id="gaugeGrad" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%"  stop-color="#B91C1C" />
+        <stop offset="50%" stop-color="#94A3B8" />
+        <stop offset="100%" stop-color="#15803D" />
+      </linearGradient>
+    </defs>
+    <rect x="0" y="0" width="100" height="6" fill="url(#gaugeGrad)" />
+  </svg>
+</header>
+
+<div class="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-5 sm:space-y-6">
+
+  <!-- Upload card -->
+  <div class="bg-white rounded-2xl shadow-sm ring-1 ring-slate-200 p-4 sm:p-8">
+    <h2 class="font-display font-semibold text-deep text-sm sm:text-base mb-3 sm:mb-4">Upload Data File</h2>
+
+    <div id="drop-zone" class="border-2 border-dashed border-sky-200 bg-slate-50 rounded-xl p-6 sm:p-10 text-center cursor-pointer transition-colors hover:bg-sky-50 hover:border-teal">
+      <label for="file-input" class="cursor-pointer block">
+        <div class="text-3xl sm:text-4xl mb-2">📂</div>
+        <p class="text-slate-600 text-sm sm:text-base">Drop one or more Excel / CSV files here, or tap to browse</p>
+        <p class="text-xs text-slate-400 mt-1.5 leading-relaxed">
+          Requires columns: <strong class="text-slate-500">District Name</strong>, <strong class="text-slate-500">May-25</strong>, <strong class="text-slate-500">Aug 25 (mbgl)</strong>
+          &nbsp;(or a pre-computed <strong class="text-slate-500">SF</strong> column)
+        </p>
+        <input type="file" id="file-input" accept=".xlsx,.xls,.csv" multiple class="hidden" />
+      </label>
+    </div>
+    <div id="file-name" class="mt-3 text-xs sm:text-sm text-slate-700 font-medium break-words"></div>
+
+    <!-- Options -->
+    <div class="mt-5 flex flex-col sm:flex-row sm:items-end gap-4">
+      <div class="flex flex-col gap-1.5 w-full sm:w-auto">
+        <label for="output-name" class="text-xs sm:text-sm font-semibold text-slate-600">Output file name</label>
+        <div class="flex w-full sm:w-auto">
+          <input type="text" id="output-name" placeholder="well_fall_rise_summary" maxlength="80"
+                 class="flex-1 sm:w-60 px-3 py-2.5 border border-slate-300 border-r-0 rounded-l-lg text-sm outline-none focus:border-teal transition-colors" />
+          <span class="px-3 py-2.5 bg-slate-100 border border-slate-300 rounded-r-lg text-sm text-slate-500 whitespace-nowrap">.xlsx</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Buttons -->
+    <div class="mt-5 flex flex-col sm:flex-row gap-2.5">
+      <button id="btn-process" disabled
+        class="w-full sm:w-auto px-5 py-2.5 rounded-lg text-sm font-semibold text-white bg-deep hover:bg-[#093f57] disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98] transition">
+        ⚡ Generate Summary
+      </button>
+      <button id="btn-sample"
+        class="w-full sm:w-auto px-5 py-2.5 rounded-lg text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 active:scale-[0.98] transition">
+        🧪 Use Sample Data
+      </button>
+      <button id="btn-download" disabled
+        class="w-full sm:w-auto px-5 py-2.5 rounded-lg text-sm font-semibold text-white bg-rise hover:bg-[#0f6631] disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98] transition">
+        ⬇ Download Excel
+      </button>
+    </div>
+
+    <div id="status"></div>
+  </div>
+
+  <!-- Results -->
+  <div id="results" class="space-y-5 sm:space-y-6">
+
+    <!-- Stats -->
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
+      <div class="bg-white rounded-xl p-4 shadow-sm ring-1 ring-slate-200 border-l-4 border-teal">
+        <div class="text-[0.68rem] sm:text-xs uppercase tracking-wide text-slate-500">Files / Sheets</div>
+        <div id="stat-sheets" class="font-mono text-xl sm:text-2xl font-bold mt-1 text-ink">—</div>
+      </div>
+      <div class="bg-white rounded-xl p-4 shadow-sm ring-1 ring-slate-200 border-l-4 border-teal">
+        <div class="text-[0.68rem] sm:text-xs uppercase tracking-wide text-slate-500">Districts</div>
+        <div id="stat-districts" class="font-mono text-xl sm:text-2xl font-bold mt-1 text-ink">—</div>
+      </div>
+      <div class="bg-white rounded-xl p-4 shadow-sm ring-1 ring-slate-200 border-l-4 border-teal">
+        <div class="text-[0.68rem] sm:text-xs uppercase tracking-wide text-slate-500">Total Wells</div>
+        <div id="stat-wells" class="font-mono text-xl sm:text-2xl font-bold mt-1 text-ink">—</div>
+      </div>
+      <div class="bg-white rounded-xl p-4 shadow-sm ring-1 ring-slate-200 border-l-4 border-fall">
+        <div class="text-[0.68rem] sm:text-xs uppercase tracking-wide text-slate-500">Total Fall</div>
+        <div id="stat-fall" class="font-mono text-xl sm:text-2xl font-bold mt-1 text-fall">—</div>
+      </div>
+      <div class="bg-white rounded-xl p-4 shadow-sm ring-1 ring-slate-200 border-l-4 border-rise">
+        <div class="text-[0.68rem] sm:text-xs uppercase tracking-wide text-slate-500">Total Rise</div>
+        <div id="stat-rise" class="font-mono text-xl sm:text-2xl font-bold mt-1 text-rise">—</div>
+      </div>
+    </div>
+
+    <!-- Sheet tabs -->
+    <div id="sheet-tabs" class="flex gap-1.5 overflow-x-auto pb-px"></div>
+
+    <!-- Panels -->
+    <div id="sheet-panels"></div>
+
+  </div>
+
+</div>
+
+<script>
+const BIN_LABELS  = ["<-4", "-4 to -2", "-2 to 0", "0 to 2", "2 to 4", ">4"];
+const FALL_LABELS = ["<-4", "-4 to -2", "-2 to 0"];
+const RISE_LABELS = ["0 to 2", "2 to 4", ">4"];
+
+// chart instances keyed by sheetName
+const chartInstances = {};
+
+// -----------------------------------------------------------------------
+// UI wiring
+// -----------------------------------------------------------------------
+const dropZone    = document.getElementById("drop-zone");
+const fileInput   = document.getElementById("file-input");
+const fileNameEl  = document.getElementById("file-name");
+const btnProcess  = document.getElementById("btn-process");
+const btnSample   = document.getElementById("btn-sample");
+const btnDl       = document.getElementById("btn-download");
+const statusEl    = document.getElementById("status");
+const outputName  = document.getElementById("output-name");
+
+let selectedFiles = [];
+let lastBlob = null;
+let lastFileName = null;
+
+// Stores the last FormData inputs so Download can replay the same request
+let lastFormFiles = [];
+let lastFormName  = "";
+
+fileInput.addEventListener("change", () => {
+  selectedFiles = Array.from(fileInput.files);
+  updateFileLabel();
+});
+
+dropZone.addEventListener("dragover",  e => { e.preventDefault(); dropZone.classList.add("drag-over"); });
+dropZone.addEventListener("dragleave", () => dropZone.classList.remove("drag-over"));
+dropZone.addEventListener("drop", e => {
+  e.preventDefault();
+  dropZone.classList.remove("drag-over");
+  selectedFiles = Array.from(e.dataTransfer.files).filter(f => /\.(xlsx|xls|csv)$/i.test(f.name));
+  updateFileLabel();
+});
+
+function updateFileLabel() {
+  btnProcess.disabled = selectedFiles.length === 0;
+  if (selectedFiles.length === 0) {
+    fileNameEl.textContent = "";
+  } else if (selectedFiles.length === 1) {
+    fileNameEl.textContent = `📄 ${selectedFiles[0].name}`;
+  } else {
+    fileNameEl.textContent = `📄 ${selectedFiles.length} files selected: ${selectedFiles.map(f => f.name).join(", ")}`;
+  }
+}
+
+btnProcess.addEventListener("click", () => sendFiles(selectedFiles));
+btnSample.addEventListener("click",  () => sendFiles([]));
+btnDl.addEventListener("click", async () => {
+  if (!lastFormName && lastFormFiles.length === 0) return;
+  const form = new FormData();
+  for (const f of lastFormFiles) form.append("files", f);
+  form.append("outputName", lastFormName);
+  try {
+    const res = await fetch("/download", { method: "POST", body: form });
+    if (!res.ok) throw new Error(res.statusText);
+    const blob = await res.blob();
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement("a");
+    a.href     = url;
+    a.download = `${lastFormName}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    setStatus("Download error: " + err.message, "error");
+  }
+});
+
+function setStatus(msg, type = "info") {
+  statusEl.textContent = msg;
+  statusEl.className = type;
+}
+
+async function sendFiles(files) {
+  btnProcess.disabled = true;
+  btnSample.disabled  = true;
+  btnDl.disabled      = true;
+  setStatus("Processing…", "info");
+
+  const name = outputName.value.trim() || "well_fall_rise_summary";
+  const form = new FormData();
+  for (const f of files) form.append("files", f);
+  form.append("outputName", name);
+
+  try {
+    const res  = await fetch("/process", { method: "POST", body: form });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error);
+
+    // Store for the download button replay
+    lastFormFiles = files;
+    lastFormName  = name;
+
+    renderResults(data.sheets);
+    setStatus(`Done — ${data.sheets.length} sheet(s) ready. Click Download Excel to save.`, "success");
+    btnDl.disabled = false;
+  } catch (err) {
+    setStatus("Error: " + err.message, "error");
+  } finally {
+    btnProcess.disabled = selectedFiles.length === 0;
+    btnSample.disabled  = false;
+  }
+}
+
+// -----------------------------------------------------------------------
+// Render
+// -----------------------------------------------------------------------
+function renderResults(sheets) {
+  document.getElementById("results").style.display = "block";
+
+  // Aggregate stats across all sheets
+  let totalDistricts = 0, totalWells = 0, totalFall = 0, totalRise = 0;
+  for (const { summary } of sheets) {
+    totalDistricts += summary.length;
+    totalWells += summary.reduce((s, r) => s + r["Total Well Analysed"], 0);
+    totalFall  += summary.reduce((s, r) => s + r["Total Fall"], 0);
+    totalRise  += summary.reduce((s, r) => s + r["Total Rise"], 0);
+  }
+  document.getElementById("stat-sheets").textContent    = sheets.length;
+  document.getElementById("stat-districts").textContent = totalDistricts;
+  document.getElementById("stat-wells").textContent     = totalWells;
+  document.getElementById("stat-fall").textContent      = totalFall;
+  document.getElementById("stat-rise").textContent      = totalRise;
+
+  // Destroy old chart instances
+  for (const [, inst] of Object.entries(chartInstances)) {
+    if (inst.bar) inst.bar.destroy();
+    if (inst.pie) inst.pie.destroy();
+  }
+  Object.keys(chartInstances).forEach(k => delete chartInstances[k]);
+
+  // Build tabs + panels
+  const tabsEl   = document.getElementById("sheet-tabs");
+  const panelsEl = document.getElementById("sheet-panels");
+  tabsEl.innerHTML   = "";
+  panelsEl.innerHTML = "";
+  tabsEl.style.display = sheets.length > 1 ? "flex" : "none";
+
+  sheets.forEach(({ sheetName, summary }, idx) => {
+    const id = `sheet-${idx}`;
+
+    // Tab
+    if (sheets.length > 1) {
+      const tab = document.createElement("div");
+      tab.className = "sheet-tab shrink-0 px-4 py-2 rounded-t-lg border border-b-0 text-xs sm:text-sm font-semibold cursor-pointer transition-colors " +
+        (idx === 0
+          ? "bg-white text-deep border-sky-200"
+          : "bg-slate-100 text-slate-500 border-transparent hover:bg-slate-200");
+      tab.textContent = sheetName;
+      tab.dataset.target = id;
+      tab.addEventListener("click", () => {
+        document.querySelectorAll(".sheet-tab").forEach(t => {
+          t.classList.remove("bg-white", "text-deep", "border-sky-200");
+          t.classList.add("bg-slate-100", "text-slate-500", "border-transparent");
+        });
+        document.querySelectorAll(".sheet-panel").forEach(p => p.classList.remove("active"));
+        tab.classList.remove("bg-slate-100", "text-slate-500", "border-transparent");
+        tab.classList.add("bg-white", "text-deep", "border-sky-200");
+        document.getElementById(id).classList.add("active");
+      });
+      tabsEl.appendChild(tab);
+    }
+
+    // Panel
+    const panel = document.createElement("div");
+    panel.id = id;
+    panel.className = "sheet-panel space-y-4 sm:space-y-5" + (idx === 0 ? " active" : "");
+    panel.innerHTML = `
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div class="lg:col-span-2 bg-white rounded-2xl shadow-sm ring-1 ring-slate-200 p-4 sm:p-5">
+          <h3 class="font-display font-semibold text-deep text-xs sm:text-sm mb-3">Total Fall vs Total Rise — ${sheetName}</h3>
+          <canvas id="bar-${idx}" height="260"></canvas>
+        </div>
+        <div class="bg-white rounded-2xl shadow-sm ring-1 ring-slate-200 p-4 sm:p-5">
+          <h3 class="font-display font-semibold text-deep text-xs sm:text-sm mb-3">Overall Fall vs Rise — ${sheetName}</h3>
+          <canvas id="pie-${idx}" height="260"></canvas>
+        </div>
+      </div>
+      <div class="bg-white rounded-2xl shadow-sm ring-1 ring-slate-200 p-4 sm:p-5 overflow-x-auto">
+        <h3 class="font-display font-semibold text-deep text-xs sm:text-sm mb-3">District-wise Summary — ${sheetName}</h3>
+        <div id="tbl-${idx}"></div>
+      </div>
+    `;
+    panelsEl.appendChild(panel);
+
+    // Defer chart creation so canvas is in DOM
+    requestAnimationFrame(() => {
+      const fall = summary.reduce((s, r) => s + r["Total Fall"], 0);
+      const rise = summary.reduce((s, r) => s + r["Total Rise"], 0);
+      chartInstances[idx] = {
+        bar: renderBarChart(`bar-${idx}`, summary),
+        pie: renderPieChart(`pie-${idx}`, fall, rise),
+      };
+      renderTable(`tbl-${idx}`, summary);
+    });
+  });
+}
+
+function renderBarChart(canvasId, summary) {
+  const ctx = document.getElementById(canvasId).getContext("2d");
+  return new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: summary.map(r => r["District Name"]),
+      datasets: [
+        { label: "Total Fall", data: summary.map(r => r["Total Fall"]), backgroundColor: "#B91C1C" },
+        { label: "Total Rise", data: summary.map(r => r["Total Rise"]), backgroundColor: "#15803D" },
+      ],
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { position: "top" }, tooltip: { mode: "index" } },
+      scales: {
+        y: { beginAtZero: true, ticks: { stepSize: 1 }, title: { display: true, text: "No. of Wells" } },
+        x: { title: { display: true, text: "District" } },
+      },
+    },
+  });
+}
+
+function renderPieChart(canvasId, fall, rise) {
+  const ctx = document.getElementById(canvasId).getContext("2d");
+  return new Chart(ctx, {
+    type: "pie",
+    data: {
+      labels: ["Total Fall", "Total Rise"],
+      datasets: [{ data: [fall, rise], backgroundColor: ["#B91C1C", "#15803D"], borderWidth: 2, borderColor: "#fff" }],
+    },
+    options: {
+      responsive: true,
+      plugins: {
+        legend: { position: "bottom" },
+        tooltip: {
+          callbacks: {
+            label: ctx => {
+              const total = ctx.dataset.data.reduce((a, b) => a + b, 0);
+              const pct = total > 0 ? ((ctx.parsed / total) * 100).toFixed(1) : 0;
+              return ` ${ctx.label}: ${ctx.parsed} (${pct}%)`;
+            },
+          },
+        },
+      },
+    },
+  });
+}
+
+function renderTable(containerId, summary) {
+  const fallCols = FALL_LABELS;
+  const riseCols = RISE_LABELS;
+  const fallPct  = FALL_LABELS.map(l => `${l} (%)`);
+  const risePct  = RISE_LABELS.map(l => `${l} (%)`);
+
+  const thBase   = "px-2.5 py-2 text-center font-semibold whitespace-nowrap";
+  const thSub    = "px-2.5 py-1.5 text-center font-semibold whitespace-nowrap text-[0.72rem]";
+  const tdBase   = "px-2.5 py-1.5 text-center border border-slate-200 font-mono text-[0.8rem]";
+
+  let html = `
+  <table class="border-collapse w-full text-sm min-w-[900px]">
+    <thead>
+      <tr>
+        <th rowspan="2" class="${thBase} bg-deep text-white sticky-col bg-deep">SN</th>
+        <th rowspan="2" class="${thBase} bg-deep text-white sticky-col bg-deep left-[2.5rem] text-left">District Name</th>
+        <th rowspan="2" class="${thBase} bg-deep text-white">Total Wells</th>
+        <th colspan="3" class="${thBase} bg-fall text-white">FALL (m)</th>
+        <th colspan="3" class="${thBase} bg-rise text-white">RISE (m)</th>
+        <th colspan="3" class="${thBase} bg-fall text-white">FALL %</th>
+        <th colspan="3" class="${thBase} bg-rise text-white">RISE %</th>
+        <th rowspan="2" class="${thBase} bg-deep text-white">Total Fall</th>
+        <th rowspan="2" class="${thBase} bg-deep text-white">Total Rise</th>
+      </tr>
+      <tr>
+        ${fallCols.map(l => `<th class="${thSub} bg-fallSoft text-fall">${l}</th>`).join("")}
+        ${riseCols.map(l => `<th class="${thSub} bg-riseSoft text-rise">${l}</th>`).join("")}
+        ${fallPct.map(l  => `<th class="${thSub} bg-fallSoft text-fall">${l}</th>`).join("")}
+        ${risePct.map(l  => `<th class="${thSub} bg-riseSoft text-rise">${l}</th>`).join("")}
+      </tr>
+    </thead>
+    <tbody>`;
+
+  summary.forEach((row, i) => {
+    const rowBg = i % 2 === 0 ? "bg-white" : "bg-slate-50";
+    html += `<tr class="${rowBg} hover:bg-sky-50 transition-colors">
+      <td class="${tdBase} sticky-col ${rowBg}">${row.SN}</td>
+      <td class="${tdBase} sticky-col ${rowBg} left-[2.5rem] text-left font-sans font-medium">${row["District Name"]}</td>
+      <td class="${tdBase}">${row["Total Well Analysed"]}</td>
+      ${fallCols.map(l => `<td class="${tdBase} bg-fallSoft/60">${row[l]}</td>`).join("")}
+      ${riseCols.map(l => `<td class="${tdBase} bg-riseSoft/60">${row[l]}</td>`).join("")}
+      ${fallPct.map(l  => `<td class="${tdBase} bg-fallSoft/60">${row[l]}</td>`).join("")}
+      ${risePct.map(l  => `<td class="${tdBase} bg-riseSoft/60">${row[l]}</td>`).join("")}
+      <td class="${tdBase} bg-fall text-white font-bold">${row["Total Fall"]}</td>
+      <td class="${tdBase} bg-rise text-white font-bold">${row["Total Rise"]}</td>
+    </tr>`;
+  });
+
+  html += `</tbody></table>`;
+  document.getElementById(containerId).innerHTML = html;
+}
+</script>
+
+</body>
+</html>
