@@ -136,8 +136,12 @@
         🧪 Use Sample Data
       </button>
       <button id="btn-download" disabled
-        class="w-full sm:w-auto px-5 py-2.5 rounded-lg text-sm font-semibold text-white bg-rise hover:bg-[#0f6631] disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98] transition">
-        ⬇ Download Excel
+        class="w-full sm:w-auto px-5 py-2.5 rounded-lg text-sm font-semibold text-white bg-rise hover:bg-[#0f6631] disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98] transition flex items-center justify-center gap-2">
+        <svg id="dl-spinner" class="hidden animate-spin h-4 w-4 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+        </svg>
+        <span id="dl-label">⬇ Download Excel</span>
       </button>
     </div>
 
@@ -241,6 +245,13 @@ btnDl.addEventListener("click", async () => {
   const form = new FormData();
   for (const f of lastFormFiles) form.append("files", f);
   form.append("outputName", lastFormName);
+
+  const spinner = document.getElementById("dl-spinner");
+  const label   = document.getElementById("dl-label");
+  btnDl.disabled   = true;
+  spinner.classList.remove("hidden");
+  label.textContent = "Preparing…";
+
   try {
     const res = await fetch("/download", { method: "POST", body: form });
     if (!res.ok) throw new Error(res.statusText);
@@ -255,6 +266,10 @@ btnDl.addEventListener("click", async () => {
     URL.revokeObjectURL(url);
   } catch (err) {
     setStatus("Download error: " + err.message, "error");
+  } finally {
+    spinner.classList.add("hidden");
+    label.textContent = "⬇ Download Excel";
+    btnDl.disabled = false;
   }
 });
 
